@@ -9,9 +9,11 @@
       if (q.length < 2) { results.replaceChildren(h('div', { class: 'empty', text: tr('Type at least two letters.') })); return; }
       results.replaceChildren(h('div', { class: 'empty', text: tr('Searching…') }));
       try {
+        const filter = await playerLibraryFilter();
+        if (my !== seq) return;
         const [ar, al, ti, pl] = await Promise.all([
-          rpc(['artists', 0, 30, 'search:' + q], ''), rpc(['albums', 0, 40, 'search:' + q, 'tags:aljyS'], ''),
-          rpc(['titles', 0, 100, 'search:' + q, 'tags:aAdeltuyjJKs'], ''), rpc(['playlists', 0, 30, 'search:' + q], ''),
+          rpc(['artists', 0, 30, 'search:' + q, ...filter], ''), rpc(['albums', 0, 40, 'search:' + q, 'tags:aljyS', ...filter], ''),
+          rpc(['titles', 0, 100, 'search:' + q, 'tags:aAdeltuyjJKs', ...filter], ''), rpc(['playlists', 0, 30, 'search:' + q], ''),
         ]);
         if (my !== seq) return;
         const out = [];
@@ -33,5 +35,5 @@
     }
     input.addEventListener('input', debounce(run, 350));
     if (input.value) run();
-    return { title: tr('Search'), el: h('div', {}, h('form', { class: 'search-form', onsubmit: (e) => { e.preventDefault(); run(); } }, input), results), onShow: () => setTimeout(() => input.focus(), 30) };
+    return { title: tr('Search'), perPlayer: true, el: h('div', {}, h('form', { class: 'search-form', onsubmit: (e) => { e.preventDefault(); run(); } }, input), results), onShow: () => setTimeout(() => input.focus(), 30) };
   };
