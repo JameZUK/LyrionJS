@@ -8,7 +8,24 @@
   }
   const artistImg = (id, size = 300) => S.lms.url(`imageproxy/mai/artist/${id}/image_${size}x${size}_f`);
   function artistRow(a) {
-    return row({ art: artistImg(a.id, 96), artIcon: 'artist', title: a.artist, onclick: () => push('artist', { id: a.id, name: a.artist }), menu: () => libMenu('artist', { ...a, title: a.artist }) });
+    return row({ art: artistImg(a.id, 96), artIcon: 'artist', title: a.artist, onclick: () => push('artist', { id: a.id, name: a.artist, scoped: true }), menu: () => libMenu('artist', { ...a, title: a.artist }) });
+  }
+
+  // Library Views stores its selection per player. Resolve it once per list, then
+  // pass it to the server-wide browse queries explicitly for every page.
+  async function playerLibraryFilter() {
+    const player = S.target || S.localId;
+    if (!player) return [];
+    const { id } = await rpc(['libraries', 'getid'], player);
+    return id && String(id) !== '0' ? ['library_id:' + id] : [];
+  }
+
+  function libraryLoop(command, params, key) {
+    let filter;
+    return loopFetch(async (s, n) => {
+      filter ??= playerLibraryFilter();
+      return rpc([command, s, n, ...params, ...await filter], '');
+    }, command + '_loop', key);
   }
 
   VIEWS.artists = () => {
@@ -20,12 +37,12 @@
       h('option', { value: 'COMPOSER', text: tr('Composers'), selected: role === 'COMPOSER' }));
     function build() {
       swap(holder, lazyList({
-        fetch: loopFetch((s, n) => rpc(['artists', s, n, ...(role ? ['role_id:' + role] : [])], ''), 'artists_loop'),
+        fetch: libraryLoop('artists', role ? ['role_id:' + role] : []),
         render: artistRow, page: 200,
       }));
     }
     build();
-    return { title: tr('Artists'), el: holder, actions: [pick] };
+    return { title: tr('Artists'), el: holder, actions: [pick], perPlayer: true };
   };
 
   VIEWS.albums = (p = {}) => {
@@ -34,7 +51,7 @@
     const pick = p.sort ? null : h('select', { class: 'select', 'aria-label': tr('Sort albums'), onchange: () => { sort = pick.value; store.set('albumSort', sort); build(); } },
       [['album', tr('By title')], ['artistalbum', tr('By artist')], ['yearalbum', tr('By year')], ['new', tr('Recently added')], ['random', tr('Random')]].map(([v, t]) => h('option', { value: v, text: t, selected: sort === v })));
     function build() {
-      const all = loopFetch((s, n) => rpc(['albums', s, n, 'tags:aljyS', 'sort:' + sort, ...(p.filter || [])], ''), 'albums_loop');
+      const all = libraryLoop('albums', ['tags:aljyS', 'sort:' + sort, ...(p.filter || [])]);
       // LMS shuffles each page it's asked for afresh: random albums come as one batch, never paged.
       const once = async () => { const r = await all(0, RANDOM_BATCH); r.total = r.items.length; return r; };
       swap(holder, lazyList({
@@ -47,7 +64,7 @@
     const again = btn('refresh', tr('Other random albums'), () => build());
     if (sort !== 'random') again.hidden = true;
     if (pick) pick.addEventListener('change', () => { again.hidden = sort !== 'random'; });
-    return { title: p.title || tr('Albums'), el: holder, actions: [again, ...(pick ? [pick] : [])] };
+    return { title: p.title || tr('Albums'), el: holder, actions: [again, ...(pick ? [pick] : [])], perPlayer: true };
   };
   const RANDOM_BATCH = 50;
   VIEWS.randomalbums = () => VIEWS.albums({ sort: 'random', title: tr('Random albums') });
@@ -56,11 +73,12 @@
   VIEWS.artist = (p) => {
     const header = h('div', { class: 'hero' }, artEl(artistImg(p.id, 300), 'artist', 'hero-art round'),
       h('div', { class: 'hero-meta' }, h('h2', { text: p.name || '' }), heroButtons('artist', p.id)));
+    const params = ['artist_id:' + p.id, 'tags:aljyS', 'sort:yearalbum'];
     const albums = lazyList({
       grid: true, page: 200, empty: tr('No albums.'), render: albumCard,
-      fetch: loopFetch((s, n) => rpc(['albums', s, n, 'artist_id:' + p.id, 'tags:aljyS', 'sort:yearalbum'], ''), 'albums_loop'),
+      fetch: p.scoped ? libraryLoop('albums', params) : loopFetch((s, n) => rpc(['albums', s, n, ...params], ''), 'albums_loop'),
     });
-    return { title: p.name || tr('Artist'), el: h('div', {}, header, h('h3', { class: 'section', text: tr('Albums') }), albums), actions: [btn('more', tr('More'), () => libMenu('artist', { id: p.id, title: p.name, favorites_url: 'db:contributor.name=' + encodeURIComponent(p.name || '') }))] };
+    return { title: p.name || tr('Artist'), perPlayer: !!p.scoped, el: h('div', {}, header, h('h3', { class: 'section', text: tr('Albums') }), albums), actions: [btn('more', tr('More'), () => libMenu('artist', { id: p.id, title: p.name, favorites_url: 'db:contributor.name=' + encodeURIComponent(p.name || '') }))] };
   };
 
   VIEWS.album = (p) => {
@@ -103,17 +121,17 @@
   };
 
   VIEWS.genres = () => ({
-    title: tr('Genres'),
+    title: tr('Genres'), perPlayer: true,
     el: lazyList({
-      page: 200, fetch: loopFetch((s, n) => rpc(['genres', s, n], ''), 'genres_loop'),
+      page: 200, fetch: libraryLoop('genres', []),
       render: (g) => row({ art: null, artIcon: 'genre', title: g.genre, onclick: () => push('albums', { title: g.genre, filter: ['genre_id:' + g.id], sort: 'artistalbum' }), menu: () => libMenu('genre', { ...g, title: g.genre }) }),
     }),
   });
 
   VIEWS.years = () => ({
-    title: tr('Years'),
+    title: tr('Years'), perPlayer: true,
     el: lazyList({
-      page: 200, fetch: loopFetch((s, n) => rpc(['years', s, n], ''), 'years_loop', (y) => +y.year),
+      page: 200, fetch: libraryLoop('years', [], (y) => +y.year),
       render: (y) => row({ art: null, artIcon: 'year', title: String(y.year), onclick: () => push('albums', { title: String(y.year), filter: ['year:' + y.year], sort: 'artistalbum' }), menu: () => libMenu('year', { id: y.year, title: String(y.year) }) }),
     }),
   });
